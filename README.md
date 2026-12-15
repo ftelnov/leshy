@@ -168,6 +168,12 @@ You can also run leshy directly:
 sudo leshy /etc/leshy/config.toml
 ```
 
+To validate a config and its `config.d` without binding sockets or touching routes (exits non-zero on error, e.g. before a restart or in CI):
+
+```bash
+leshy check /etc/leshy/config.toml
+```
+
 ## VPN Integration
 
 Write the tunnel device name when VPN connects:

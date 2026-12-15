@@ -6,6 +6,7 @@ mod routing;
 mod service;
 mod zones;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 use config::Config;
 use dns::{DnsHandler, DnsServer};
@@ -29,6 +30,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Validate the configuration (including config.d) and exit
+    ///
+    /// Loads the config the server would use and builds its zone matchers
+    /// without binding sockets or changing routes. Unlike the server, a
+    /// config.d file that fails to load is an error, not a skipped file.
+    Check,
     /// Manage system service installation
     Service {
         #[command(subcommand)]
@@ -61,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Some(Command::Check) => check_config(cli.config)?,
         Some(Command::Service { action }) => match action {
             ServiceAction::Install { config, name } => {
                 service::install(Some(&name), Some(&config))?;
@@ -75,15 +83,9 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_server(config_arg: Option<PathBuf>) -> anyhow::Result<()> {
-    // Initialize logging
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
-    let config_path = if let Some(path) = config_arg {
+/// Explicit path, or the first existing file from the default locations.
+fn resolve_config_path(config_arg: Option<PathBuf>) -> PathBuf {
+    if let Some(path) = config_arg {
         path
     } else {
         // Try common locations
@@ -99,7 +101,44 @@ async fn run_server(config_arg: Option<PathBuf>) -> anyhow::Result<()> {
             .into_iter()
             .find(|p| p.exists())
             .unwrap_or_else(|| PathBuf::from("/etc/leshy/config.toml"))
-    };
+    }
+}
+
+/// Load the configuration the server would use and build its zone matchers,
+/// without binding sockets or touching routes. Exits non-zero on any error,
+/// including a config.d file the server would skip.
+fn check_config(config_arg: Option<PathBuf>) -> anyhow::Result<()> {
+    // Show warnings (e.g. skipped CIDRs) but not the server's info logs.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
+        )
+        .init();
+
+    let config_path = resolve_config_path(config_arg);
+    let config = Config::from_file_with_includes_strict(&config_path)
+        .with_context(|| format!("Invalid configuration {}", config_path.display()))?;
+    ZoneMatcher::new(config.zones.clone())
+        .with_context(|| format!("Invalid configuration {}", config_path.display()))?;
+
+    println!(
+        "{}: OK ({} zones)",
+        config_path.display(),
+        config.zones.len()
+    );
+    Ok(())
+}
+
+async fn run_server(config_arg: Option<PathBuf>) -> anyhow::Result<()> {
+    // Initialize logging
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let config_path = resolve_config_path(config_arg);
 
     tracing::info!(config_path = ?config_path, "Loading configuration");
 

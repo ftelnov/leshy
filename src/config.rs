@@ -209,6 +209,16 @@ impl Config {
     /// config.d directory contains zone definitions (*.toml files).
     /// All zones are merged together.
     pub fn from_file_with_includes(path: &PathBuf) -> anyhow::Result<Self> {
+        Self::load_with_includes(path, false)
+    }
+
+    /// Like [`Config::from_file_with_includes`], but a config.d file that
+    /// fails to load is an error instead of being skipped with a warning.
+    pub fn from_file_with_includes_strict(path: &PathBuf) -> anyhow::Result<Self> {
+        Self::load_with_includes(path, true)
+    }
+
+    fn load_with_includes(path: &PathBuf, strict: bool) -> anyhow::Result<Self> {
         // Load main config
         let mut config = Self::from_file(path)?;
 
@@ -249,6 +259,11 @@ impl Config {
                             "Loaded zones from file"
                         );
                         config.zones.extend(zones);
+                    }
+                    Err(e) if strict => {
+                        return Err(
+                            e.context(format!("Failed to load zone file {}", zone_file.display()))
+                        );
                     }
                     Err(e) => {
                         tracing::warn!(
