@@ -270,6 +270,12 @@ impl RouteAggregator {
         self.known_ips.insert(ip, zone_name.to_string());
     }
 
+    /// Forget a planned route whose kernel installation failed, so the next
+    /// IP in that range plans it again instead of treating it as installed.
+    pub fn forget_installed(&mut self, network: Ipv4Addr, prefix_len: u8) {
+        self.installed.remove(&(u32::from(network), prefix_len));
+    }
+
     /// Remove all tracking for a zone.
     pub fn cleanup_zone(&mut self, zone_name: &str) {
         self.installed
@@ -336,6 +342,27 @@ mod tests {
                 route_type: RouteType::Via,
                 route_target: "192.168.1.1".to_string(),
             }
+        );
+    }
+
+    #[test]
+    fn forgotten_route_is_planned_again() {
+        let mut agg = RouteAggregator::new(Some(24));
+        let ip = Ipv4Addr::new(10, 0, 0, 5);
+        assert_eq!(agg.process_ip(ip, "zone1", RouteType::Via, "gw").len(), 1);
+        assert!(agg.process_ip(ip, "zone1", RouteType::Via, "gw").is_empty());
+
+        agg.forget_installed(Ipv4Addr::new(10, 0, 0, 0), 24);
+
+        let actions = agg.process_ip(Ipv4Addr::new(10, 0, 0, 9), "zone1", RouteType::Via, "gw");
+        assert_eq!(
+            actions,
+            vec![RouteAction::Add {
+                network: Ipv4Addr::new(10, 0, 0, 0),
+                prefix_len: 24,
+                route_type: RouteType::Via,
+                route_target: "gw".to_string(),
+            }]
         );
     }
 
